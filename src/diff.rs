@@ -149,11 +149,17 @@ pub enum DiffMode {
     Status,
 }
 
+/// Configuration for diff operation
+pub struct DiffSettings {
+    pub mode: DiffMode,
+    pub ignore_mtime: bool,
+}
+
 /// Context for performing diff of the trees
 struct DiffCtx<'a> {
     task_tracker: TaskTracker,
     trees: &'a [&'a MyDirEntry],
-    mode: DiffMode,
+    settings: DiffSettings,
 }
 
 impl DiffCtx<'_> {
@@ -230,8 +236,12 @@ impl DiffCtx<'_> {
                     }
                 }
             }
+            if self.settings.ignore_mtime && diff == DiffType::MTIME {
+                // ignore mtime if it is the only difference
+                diff = DiffType::empty();
+            }
             if !diff.is_empty() {
-                if self.mode == DiffMode::Status {
+                if self.settings.mode == DiffMode::Status {
                     log::debug!("diff: status mode, early exit");
                     self.task_tracker.terminate(ExitCode::FAILURE);
                     return Err(ShutdownReqError.into());
@@ -292,14 +302,14 @@ impl DiffCtx<'_> {
 pub fn diff_trees(
     task_tracker: TaskTracker,
     trees: &[&MyDirEntry],
-    mode: DiffMode,
+    settings: DiffSettings,
 ) -> anyhow::Result<Vec<DiffEntry>> {
     log::info!("diff: starting");
 
     let ctx = DiffCtx {
         task_tracker,
         trees,
-        mode,
+        settings,
     };
 
     let diffs = ctx.diff_recursive(".".to_string())?;
@@ -441,6 +451,13 @@ mod tests {
         create_dir_entry("dir", content)
     }
 
+    fn default_settings() -> DiffSettings {
+        DiffSettings {
+            mode: DiffMode::Output,
+            ignore_mtime: false,
+        }
+    }
+
     #[test]
     fn test_diff_trees_identical() {
         crate::generic::test::log_init();
@@ -449,7 +466,7 @@ mod tests {
         let tree1 = create_root(content.clone());
         let tree2 = create_root(content);
         let task_tracker = dummy_task_tracker();
-        let diffs = diff_trees(task_tracker, &[&tree1, &tree2], DiffMode::Output);
+        let diffs = diff_trees(task_tracker, &[&tree1, &tree2], default_settings());
         let diffs = diffs.unwrap();
         assert!(diffs.is_empty());
     }
@@ -462,7 +479,7 @@ mod tests {
         let content2 = vec![create_file_entry("file.txt", 10, 100)];
         let tree2 = create_root(content2);
         let task_tracker = dummy_task_tracker();
-        let diffs = diff_trees(task_tracker, &[&tree1, &tree2], DiffMode::Output);
+        let diffs = diff_trees(task_tracker, &[&tree1, &tree2], default_settings());
         let diffs = diffs.unwrap();
         assert_eq!(diffs.len(), 1);
         assert_eq!(diffs[0].rel_path, "./file.txt");
@@ -479,7 +496,7 @@ mod tests {
         let tree1 = create_root(content1);
         let tree2 = create_root(vec![]);
         let task_tracker = dummy_task_tracker();
-        let diffs = diff_trees(task_tracker, &[&tree1, &tree2], DiffMode::Output);
+        let diffs = diff_trees(task_tracker, &[&tree1, &tree2], default_settings());
         let diffs = diffs.unwrap();
         assert_eq!(diffs.len(), 1);
         assert_eq!(diffs[0].rel_path, "./file.txt");
@@ -497,7 +514,7 @@ mod tests {
         let content2 = vec![create_file_entry("file.txt", 20, 200)];
         let tree2 = create_root(content2);
         let task_tracker = dummy_task_tracker();
-        let diffs = diff_trees(task_tracker, &[&tree1, &tree2], DiffMode::Output);
+        let diffs = diff_trees(task_tracker, &[&tree1, &tree2], default_settings());
         let diffs = diffs.unwrap();
         assert_eq!(diffs.len(), 1);
         assert_eq!(diffs[0].rel_path, "./file.txt");
@@ -521,7 +538,7 @@ mod tests {
         )];
         let tree2 = create_root(content2);
         let task_tracker = dummy_task_tracker();
-        let diffs = diff_trees(task_tracker, &[&tree1, &tree2], DiffMode::Output);
+        let diffs = diff_trees(task_tracker, &[&tree1, &tree2], default_settings());
         let diffs = diffs.unwrap();
         assert_eq!(diffs.len(), 1);
         assert_eq!(diffs[0].rel_path, "./dir/nested.txt");
@@ -538,7 +555,7 @@ mod tests {
         let tree2 = create_root(content2);
         let tree3 = create_root(vec![]);
         let task_tracker = dummy_task_tracker();
-        let diffs = diff_trees(task_tracker, &[&tree1, &tree2, &tree3], DiffMode::Output);
+        let diffs = diff_trees(task_tracker, &[&tree1, &tree2, &tree3], default_settings());
         let diffs = diffs.unwrap();
         assert_eq!(diffs.len(), 1);
         assert_eq!(diffs[0].rel_path, "./file.txt");

@@ -7,7 +7,7 @@ use crossterm::event::{Event, KeyCode, KeyEvent, KeyModifiers};
 use futures::StreamExt as _;
 
 use crate::config::{Config, ConfigRef, TuiConfigRef};
-use crate::diff::{DiffEntry, DiffMode};
+use crate::diff::{DiffEntry, DiffMode, DiffSettings};
 use crate::generic::task_tracker::{
     TaskExit, TaskTracker, TaskTrackerMain, TrackedTaskResult, option_wait,
 };
@@ -222,7 +222,10 @@ impl App {
             crate::diff::diff_trees(
                 task_tracker.clone(),
                 &root_entries.as_ref(),
-                DiffMode::Output,
+                DiffSettings {
+                    mode: DiffMode::Output,
+                    ignore_mtime: arg.read_only,
+                },
             )?
         };
 

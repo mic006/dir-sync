@@ -12,7 +12,7 @@ use clap::Parser as _;
 use prost_types::Timestamp;
 
 use crate::config::{Config, ConfigRef};
-use crate::diff::DiffMode;
+use crate::diff::{DiffMode, DiffSettings};
 use crate::generic::fs::{MessageExt as _, PathExt as _};
 use crate::generic::libc::reset_sigpipe;
 use crate::generic::task_tracker::{TaskExit, TaskTracker, TaskTrackerMain, TrackedTaskResult};
@@ -288,7 +288,14 @@ async fn diff_main(task_tracker: TaskTracker, arg: Arg, mode: DiffMode) -> Track
     // perform diff
     let diffs = {
         let root_entries = ctx.get_root_entries()?;
-        crate::diff::diff_trees(task_tracker, &root_entries.as_ref(), mode)
+        crate::diff::diff_trees(
+            task_tracker,
+            &root_entries.as_ref(),
+            DiffSettings {
+                mode,
+                ignore_mtime: false,
+            },
+        )
     };
     ctx.save_snaps_and_terminate(false).await;
     let diffs = diffs?;
@@ -334,7 +341,10 @@ async fn sync_main(task_tracker: TaskTracker, arg: Arg) -> TrackedTaskResult {
         crate::diff::diff_trees(
             task_tracker.clone(),
             &root_entries.as_ref(),
-            DiffMode::Output,
+            DiffSettings {
+                mode: DiffMode::Output,
+                ignore_mtime: false,
+            },
         )?
     };
 
