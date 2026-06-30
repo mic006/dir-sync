@@ -97,7 +97,11 @@ impl WalkCtx {
                 });
                 if let Some(prev_file_hash) = prev_file_hash {
                     // steal hash from prev_snap, will not be reused anyway
-                    log::debug!("tree[{}]: reusing hash of {rel_path}", self.fs_tree);
+                    log::debug!(
+                        "tree[{}]: reusing hash of {rel_path}/{}",
+                        self.fs_tree,
+                        e.file_name
+                    );
                     file_data.hash = std::mem::take(prev_file_hash);
                     // hash retrieved from previous snapshot, skip
                 } else {

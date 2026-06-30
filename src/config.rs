@@ -108,7 +108,7 @@ impl Config {
         let mut filter_ignore_path = vec![];
         let mut filter_white_list = vec![];
 
-        if let Some(profile) = profile {
+        if let Some(profile) = profile.or(self.default_profile.as_deref()) {
             let mut profiles = vec![profile.to_string()];
 
             while let Some(prof_name) = profiles.pop() {
