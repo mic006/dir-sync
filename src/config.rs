@@ -1,11 +1,11 @@
 //! Dir-sync user config, in YAML format
 
+use std::borrow::Cow;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::str::FromStr;
 use std::sync::Arc;
 
-use anyhow::Context as _;
 use serde::Deserialize;
 
 use crate::generic::config::field_mem_size::MemSize;
@@ -13,8 +13,11 @@ use crate::generic::path_regex::{self, PathRegexBuilder};
 use crate::proto;
 use crate::tui::theme::AppTheme;
 
-/// Default configuration path
-pub const DEFAULT_CFG_PATH: &str = "/etc/dir-sync.conf.yaml";
+/// Default system configuration path
+pub const DEFAULT_SYSTEM_CFG_PATH: &str = "/etc/dir-sync.conf.yaml";
+
+/// Default user configuration path
+pub const DEFAULT_USER_CFG_PATH: &str = ".config/dir-sync/dir-sync.conf.yaml";
 
 /// Configuration reference, shared between all objects (read-only access)
 pub type ConfigRef = Arc<ConfigCtx>;
@@ -55,10 +58,24 @@ impl Config {
     /// * invalid path
     /// * invalid format
     pub fn from_file(path: Option<&Path>) -> anyhow::Result<Self> {
-        let path = path.unwrap_or(Path::new(DEFAULT_CFG_PATH));
-        let config_str = std::fs::read_to_string(path)
-            .with_context(|| format!("failed to read config file at '{}'", path.display()))?;
-        Self::from_str(&config_str)
+        let paths = if let Some(path) = path {
+            vec![Cow::Borrowed(path)]
+        } else {
+            let user_cfg = std::env::var("HOME").map_or(Cow::Borrowed(Path::new("")), |home| {
+                Cow::Owned(Path::new(&home).join(DEFAULT_USER_CFG_PATH))
+            });
+            vec![user_cfg, Cow::Borrowed(Path::new(DEFAULT_SYSTEM_CFG_PATH))]
+        };
+
+        for path in paths {
+            if let Ok(config_str) = std::fs::read_to_string(path) {
+                return Self::from_str(&config_str);
+            }
+        }
+
+        anyhow::bail!(
+            "failed to read config file; expect either a user config file in '~/{DEFAULT_USER_CFG_PATH}' or a system config file in '{DEFAULT_SYSTEM_CFG_PATH}'",
+        );
     }
 
     /// Get configuration context from configuration file
