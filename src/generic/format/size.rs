@@ -41,7 +41,7 @@ fn format_size(sz: u64) -> String {
         // 2 or 3 digits, no fractional part
         format!("{ft_sz:>3.0}{suffix_c}")
     };
-    debug_assert!(res.len() == 4);
+    debug_assert_eq!(res.len(), 4);
     res
 }
 

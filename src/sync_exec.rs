@@ -141,7 +141,7 @@ impl<'a> SyncExecCtx<'a> {
                 .await?;
             // wait for end marker reception
             let marker = end_marker_notif_receiver.recv_async().await?;
-            debug_assert!(marker == src_idx);
+            debug_assert_eq!(marker, src_idx);
             // read data have been completely processed
         }
 
@@ -180,9 +180,11 @@ impl<'a> SyncExecCtx<'a> {
                         && reg_data_src.size != 0
                     {
                         // regular file with content
-                        for dst_idx in 0..self.trees.len() {
+                        for (dst_idx, dst_entry) in
+                            diff_entry.entries.iter().enumerate().take(self.trees.len())
+                        {
                             if dst_idx != src_idx {
-                                if let Some(dst_entry) = &diff_entry.entries[dst_idx] {
+                                if let Some(dst_entry) = dst_entry {
                                     let diff = diff::diff_entries(src_entry, dst_entry);
                                     if diff.contains(diff::DiffType::CONTENT) {
                                         // file content to be update
@@ -200,9 +202,11 @@ impl<'a> SyncExecCtx<'a> {
                         }
                     } else {
                         // empty file or other file type => metadata only
-                        for dst_idx in 0..self.trees.len() {
+                        for (dst_idx, dst_entry) in
+                            diff_entry.entries.iter().enumerate().take(self.trees.len())
+                        {
                             if dst_idx != src_idx {
-                                if let Some(dst_entry) = &diff_entry.entries[dst_idx] {
+                                if let Some(dst_entry) = dst_entry {
                                     let diff = diff::diff_entries(src_entry, dst_entry);
                                     if !diff.is_empty() {
                                         // file metadata to be updated
@@ -551,7 +555,10 @@ mod tests {
         handle.await??;
 
         task_tracker_main.request_stop();
-        task_tracker_main.wait().await?;
+        assert_eq!(
+            task_tracker_main.wait().await?,
+            std::process::ExitCode::SUCCESS
+        );
         Ok(())
     }
 
@@ -660,7 +667,10 @@ mod tests {
         handle.await??;
 
         task_tracker_main.request_stop();
-        task_tracker_main.wait().await?;
+        assert_eq!(
+            task_tracker_main.wait().await?,
+            std::process::ExitCode::SUCCESS
+        );
         Ok(())
     }
 
@@ -803,7 +813,10 @@ mod tests {
         handle.await??;
 
         task_tracker_main.request_stop();
-        task_tracker_main.wait().await?;
+        assert_eq!(
+            task_tracker_main.wait().await?,
+            std::process::ExitCode::SUCCESS
+        );
         Ok(())
     }
 }

@@ -517,8 +517,7 @@ impl TreeLocal {
         // keep last syncs to add in updated snapshot
         let last_syncs = prev_snap
             .as_mut()
-            .map(|snap| std::mem::take(&mut snap.last_syncs))
-            .unwrap_or_default();
+            .map_or_default(|snap| std::mem::take(&mut snap.last_syncs));
         // extract snap content to speed up the new snap
         let prev_snap = prev_snap.and_then(|snap| snap.root);
 
@@ -714,7 +713,6 @@ mod tests {
 
     use crate::config::tests::load_ut_cfg_ctx;
     use crate::generic::file::MyHash;
-    use crate::generic::fs::PathExt as _;
     use crate::generic::task_tracker::TaskTrackerMain;
     use crate::proto::TimestampExt as _;
     use crate::proto::{DirectoryData, RegularData};
@@ -811,7 +809,10 @@ mod tests {
         }
 
         task_tracker_main.request_stop();
-        task_tracker_main.wait().await?;
+        assert_eq!(
+            task_tracker_main.wait().await?,
+            std::process::ExitCode::SUCCESS
+        );
         Ok(())
     }
 

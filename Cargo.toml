@@ -35,10 +35,10 @@ ratatui = { version = "0.30.0", default-features = false, features = [
 rayon = "1.11.0"
 regex = "1.12.3"
 serde = { version = "1.0.228", features = ["derive"] }
-serde_yaml = "0.9.34"
 tokio = { version = "1.51.0", features = ["full"] }
 unicode-width = { version = "0.2.2", default-features = false }
-zstd = "0.13.3"
+yaml_serde = "0.10.7"
+zstd = "0.14.5"
 
 [build-dependencies]
 anyhow = "1.0.102"
@@ -49,10 +49,10 @@ tempfile = "3.27.0"
 
 [lints.rust]
 warnings = "warn"
-future-incompatible = "warn"
-let-underscore = "warn"
-nonstandard-style = "warn"
-rust-2018-idioms = "warn"
+future_incompatible = { level = "warn", priority = -1 }
+let_underscore = { level = "warn", priority = -1 }
+nonstandard_style = { level = "warn", priority = -1 }
+rust_2018_idioms = { level = "warn", priority = -1 }
 unused = { level = "warn", priority = -1 }
 unsafe_code = "deny"
 dead_code = "allow"

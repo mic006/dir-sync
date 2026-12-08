@@ -332,7 +332,7 @@ mod tests {
         let received_msg1: TestMessage = reader.recv().await.unwrap();
         assert_eq!(msg1, received_msg1);
         // After one read, the buffer should not be empty
-        assert!(!reader.buf.is_empty());
+        assert_ne!(reader.buf, [] as [u8; 0]);
         assert_ne!(reader.read_idx, 0);
 
         let initial_capacity = reader.buf.capacity();
@@ -419,14 +419,14 @@ mod tests {
         let recv1: TestMessage = reader.recv().await.unwrap();
         assert_eq!(msg1, recv1);
         // After one read, the buffer should not be empty
-        assert!(!reader.buf.is_empty());
+        assert_ne!(reader.buf, [] as [u8; 0]);
         assert_ne!(reader.read_idx, 0);
 
         // Read message 2
         let recv2: TestMessage = reader.recv().await.unwrap();
         assert_eq!(msg2, recv2);
         // After reading all available messages, the buffer should be empty
-        assert!(reader.buf.is_empty());
+        assert_eq!(reader.buf, [] as [u8; 0]);
         assert_eq!(reader.read_idx, 0);
     }
 

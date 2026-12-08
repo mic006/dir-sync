@@ -155,7 +155,7 @@ impl FromStr for Config {
     type Err = anyhow::Error;
 
     fn from_str(s: &str) -> Result<Self, Self::Err> {
-        Ok(serde_yaml::from_str::<Self>(s)?)
+        Ok(yaml_serde::from_str::<Self>(s)?)
     }
 }
 
