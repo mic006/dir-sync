@@ -70,8 +70,11 @@ impl TreeRemote {
         let dir_sync_path = std::env::current_exe()?;
         let dir_sync_path = dir_sync_path.to_str().unwrap();
         let mut cmd = Command::new("ssh");
-        cmd.arg(&tp.hostname)
-            .args(["-e", "none", dir_sync_path, "--remote"])
+        cmd.arg("-e")
+            .arg("none")
+            .arg(&tp.hostname)
+            .arg(dir_sync_path)
+            .arg("--remote")
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())

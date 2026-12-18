@@ -109,6 +109,8 @@ impl View {
 enum AppTaskEvent {
     /// Context determined by `init_task`
     InitContext(InitContext),
+    /// Initialization failed
+    InitError(String),
     /// Sync completed by `sync_task`
     SyncCompleted(SyncStat),
 }
@@ -207,42 +209,57 @@ impl App {
         config: ConfigRef,
         task_event_sender: flume::Sender<AppTaskEvent>,
     ) -> TrackedTaskResult {
-        // spawn all trees
-        let mut run_ctx =
-            RunContext::new(&task_tracker, &arg, !arg.read_only, Some(config)).await?;
+        let init_result: anyhow::Result<(RunContext, Vec<DiffEntry>)> = async move {
+            // spawn all trees
+            let mut run_ctx =
+                RunContext::new(&task_tracker, &arg, !arg.read_only, Some(config)).await?;
 
-        // wait for tree walk completion
-        for tree in &mut run_ctx.trees {
-            tree.wait_for_tree().await?;
-        }
+            // wait for tree walk completion
+            for tree in &mut run_ctx.trees {
+                tree.wait_for_tree().await?;
+            }
 
-        // perform diff
-        let mut diffs = {
-            let root_entries = run_ctx.get_root_entries()?;
-            crate::diff::diff_trees(
-                task_tracker.clone(),
-                &root_entries.as_ref(),
-                DiffSettings {
-                    mode: DiffMode::Output,
-                    ignore_mtime: arg.read_only,
-                },
-            )?
-        };
-
-        if !arg.read_only {
-            // get prev_snaps from all trees
-            let prev_sync_snaps = run_ctx.get_prev_sync_snaps();
-
-            // determine sync plan
-            let sync_mode = if arg.latest {
-                SyncMode::Latest
-            } else {
-                SyncMode::Standard
+            // perform diff
+            let mut diffs = {
+                let root_entries = run_ctx.get_root_entries()?;
+                crate::diff::diff_trees(
+                    task_tracker.clone(),
+                    &root_entries.as_ref(),
+                    DiffSettings {
+                        mode: DiffMode::Output,
+                        ignore_mtime: arg.read_only,
+                    },
+                )?
             };
-            crate::sync_plan::sync_plan(task_tracker, prev_sync_snaps, sync_mode, &mut diffs)?;
-        }
 
-        task_event_sender.send(AppTaskEvent::InitContext(InitContext { run_ctx, diffs }))?;
+            if !arg.read_only {
+                // get prev_snaps from all trees
+                let prev_sync_snaps = run_ctx.get_prev_sync_snaps();
+
+                // determine sync plan
+                let sync_mode = if arg.latest {
+                    SyncMode::Latest
+                } else {
+                    SyncMode::Standard
+                };
+                crate::sync_plan::sync_plan(task_tracker, prev_sync_snaps, sync_mode, &mut diffs)?;
+            }
+
+            Ok((run_ctx, diffs))
+        }
+        .await;
+
+        match init_result {
+            Ok((run_ctx, diffs)) => {
+                task_event_sender
+                    .send(AppTaskEvent::InitContext(InitContext { run_ctx, diffs }))?;
+            }
+            Err(err) => {
+                task_event_sender.send(AppTaskEvent::InitError(format!(
+                    "Initialization failed: {err:#}"
+                )))?;
+            }
+        }
 
         Ok(TaskExit::SecondaryTaskKeepRunning)
     }
@@ -324,6 +341,9 @@ impl App {
                 } else {
                     View::SyncAll
                 });
+            }
+            AppTaskEvent::InitError(err) => {
+                self.exit(err);
             }
             AppTaskEvent::SyncCompleted(sync_stat) => {
                 self.sync_done = true;
