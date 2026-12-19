@@ -300,16 +300,13 @@ impl App {
                 self.redraw = false;
             }
 
-            // handle incoming file content responses from trees
-            let handle_received_content = self
-                .context
-                .as_mut()
-                .map(DiffContext::handle_received_content);
+            // drive outgoing file content requests and incoming responses without blocking the loop
+            let process_io = self.context.as_mut().map(DiffContext::process_io);
 
             tokio::select! {
                 Some(events) = terminal_events.next() => self.handle_terminal_event(events),
                 Ok(event) = self.task_event_receiver.recv_async() => self.handle_task_event(event),
-                Some(()) = option_wait(handle_received_content) => self.redraw = true,
+                Some(redraw) = option_wait(process_io) => self.redraw |= redraw,
             };
         }
 

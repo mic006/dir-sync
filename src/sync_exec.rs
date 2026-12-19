@@ -4,8 +4,6 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use flume::Sender;
-use futures::StreamExt as _;
-use futures::stream::SelectAll;
 
 use crate::diff::{self, DiffEntry};
 use crate::generic::task_tracker::{TaskExit, TaskTracker};
@@ -99,26 +97,31 @@ impl<'a> SyncExecCtx<'a> {
         // preparation: determine actions to perform
         let sync_stat = self.prepare();
 
-        // spawn task to handle incoming streams from all trees
-        let (end_marker_notif_sender, end_marker_notif_receiver) = flume::bounded(1);
-        self.task_tracker.spawn({
-            let tree_receivers = self
-                .trees
-                .iter()
-                .map(|t| t.get_fs_action_responder().clone())
-                .collect::<Vec<_>>();
+        // Size to the number of trees so the final barrier cannot stall response tasks
+        // while EndMarkers are still being dispatched.
+        let (end_marker_notif_sender, end_marker_notif_receiver) = flume::bounded(self.trees.len());
+
+        // Spawn one task per tree instead of a single SelectAll loop: because Pass 2 only reads
+        // FileData from one active source tree at a time, isolating each tree ensures destination
+        // Error/EndMarker responses keep draining even if the source task blocks writing FileData
+        // to a full destination act_req channel.
+        for (src_idx, tree) in self.trees.iter().enumerate() {
+            let receiver = tree.get_fs_action_responder().clone();
             let tree_senders = self.tree_senders.clone();
+            let end_marker_notif_sender = end_marker_notif_sender.clone();
             let file_data_ctx = self.file_data_ctx.clone();
-            async move {
-                Self::handle_incoming_streams_task(
-                    tree_receivers,
+            self.task_tracker.spawn(async move {
+                Self::handle_incoming_stream_task(
+                    src_idx,
+                    receiver,
                     tree_senders,
                     end_marker_notif_sender,
                     file_data_ctx,
                 )
                 .await
-            }
-        })?;
+            })?;
+        }
+        drop(end_marker_notif_sender);
 
         // 1st pass: delete entries, in reverse order to allow deletion of directories
         for diff_entry_idx in self.act_delete.iter().rev() {
@@ -127,7 +130,10 @@ impl<'a> SyncExecCtx<'a> {
 
         let end_marker = Arc::new(ActionReq::EndMarker(PROTO_NULL_VALUE));
 
-        // 2nd pass: update entries, per source tree
+        // 2nd pass: update entries, per source tree.
+        // Deadlock-freedom invariant: process only one `src_idx` at a time and wait for its
+        // EndMarker before moving on so FileData always flows in a one-way star (src -> dst),
+        // never in a cycle across trees.
         for (src_idx, act_update) in self.act_update.iter().enumerate() {
             // update all entries for source src_idx
             for ctx in act_update {
@@ -314,23 +320,19 @@ impl<'a> SyncExecCtx<'a> {
         Ok(())
     }
 
-    /// Task to handle incoming streams from all trees
+    /// Task to handle the incoming response stream from one tree
     ///
     /// - forward received data from source tree to destination trees
-    /// - log errors reported by trees
+    /// - log errors reported by this tree
     /// - forward `end_marker` notifications
-    async fn handle_incoming_streams_task(
-        tree_receivers: Vec<ActionRspReceiver>,
+    async fn handle_incoming_stream_task(
+        src_idx: usize,
+        receiver: ActionRspReceiver,
         tree_senders: Arc<Vec<ActionReqSender>>,
         end_marker_notif_sender: Sender<usize>,
         file_data_ctx: Arc<HashMap<String, FileDataCtx>>,
     ) -> anyhow::Result<TaskExit> {
-        let mut combined_stream = SelectAll::new();
-        for (src_idx, receiver) in tree_receivers.into_iter().enumerate() {
-            combined_stream.push(receiver.into_stream().map(move |event| (src_idx, event)));
-        }
-
-        while let Some((src_idx, event)) = combined_stream.next().await {
+        while let Ok(event) = receiver.recv_async().await {
             match event {
                 ActionRsp::EndMarker(_) => {
                     log::debug!("sync_exec[{}]: end_marker received", src_idx + 1);

@@ -31,6 +31,13 @@ enum RemoteEvent {
     SnapSaved,
 }
 
+/// Event waited on by `TreeRemote::save_snap` so stale action responses can be drained.
+enum SaveSnapWaitEvent {
+    /// Whether an incoming `ActionRsp` was received (`false` means disconnected).
+    ActionRsp(bool),
+    Response(Result<RemoteEvent, flume::RecvError>),
+}
+
 pub struct TreeRemote {
     /// Fully qualified name = "hostname:path"
     fqn: String,
@@ -111,8 +118,10 @@ impl TreeRemote {
         // 3. spawn output watchers
         // expecting a single result
         let (sender_snap, receiver_snap) = flume::bounded(1);
-        let (sender_act_req, receiver_act_req) = flume::bounded(1);
-        let (sender_act_rsp, receiver_act_rsp) = flume::bounded(1);
+        // Bounded to limit in-flight requests; callers keep draining act_rsp to avoid deadlocks.
+        let (sender_act_req, receiver_act_req) = flume::bounded(config.perf_fs_queue_size);
+        // Bounded to limit in-flight responses
+        let (sender_act_rsp, receiver_act_rsp) = flume::bounded(config.perf_fs_queue_size);
         let (sender_request, receiver_request) = flume::bounded(2);
         let (sender_response, receiver_response) = flume::bounded(2);
 
@@ -296,23 +305,38 @@ impl Tree for TreeRemote {
                 return;
             }
 
-            // wait for response
-            #[allow(clippy::redundant_guards)]
-            match self.receiver_response.recv() {
-                Ok(response) if response == RemoteEvent::SnapSaved => {
-                    // all good
-                }
-                Ok(unexpected_rsp) => {
-                    log::error!(
-                        "tree_remote[{}]: unexpected response while expecting SnapSaved response: {unexpected_rsp:?}",
-                        self.fqn
-                    );
-                }
-                Err(err) => {
-                    log::error!(
-                        "tree_remote[{}]: error while expecting SnapSaved response: {err:?}",
-                        self.fqn
-                    );
+            // wait for response while draining any stale ActionRsp so stdout_task cannot block
+            // on a full act_rsp channel before delivering RemoteEvent::SnapSaved
+            let mut drain_act_rsp = true;
+            loop {
+                let selector = flume::Selector::new()
+                    .recv(&self.receiver_response, SaveSnapWaitEvent::Response);
+                let selector = if drain_act_rsp {
+                    selector.recv(&self.receiver_act_rsp, |res| {
+                        SaveSnapWaitEvent::ActionRsp(res.is_ok())
+                    })
+                } else {
+                    selector
+                };
+                match selector.wait() {
+                    SaveSnapWaitEvent::ActionRsp(true) => {
+                        // discard stale action response
+                    }
+                    SaveSnapWaitEvent::ActionRsp(false) => {
+                        // channel disconnected; stop polling it and wait for response/disconnect
+                        drain_act_rsp = false;
+                    }
+                    SaveSnapWaitEvent::Response(Ok(RemoteEvent::SnapSaved)) => {
+                        // all good
+                        break;
+                    }
+                    SaveSnapWaitEvent::Response(Err(err)) => {
+                        log::error!(
+                            "tree_remote[{}]: error while expecting SnapSaved response: {err:?}",
+                            self.fqn
+                        );
+                        break;
+                    }
                 }
             }
         }

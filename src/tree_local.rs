@@ -545,6 +545,8 @@ impl TreeLocal {
             }
         })?;
 
+        // Both request and response channels are bounded to cap in-flight operations and data.
+        // Deadlocks are avoided because callers keep draining act_rsp even while act_req is full.
         let (sender_act_req, receiver_act_req) = flume::bounded(config.perf_fs_queue_size);
         let (sender_act_rsp, receiver_act_rsp) = flume::bounded(config.perf_fs_queue_size);
 
