@@ -1,6 +1,6 @@
 //! TUI application context for diff handling
 
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::ops::{Deref, DerefMut};
 use std::sync::Arc;
 
@@ -18,6 +18,7 @@ use crate::generic::format::timestamp::format_opt_ts;
 use crate::generic::str_diff::{
     DiffChunkType, DiffEngine, DiffLine, DiffMultiline, diff_fixed_ascii_str,
 };
+use crate::generic::task_tracker::option_wait;
 use crate::proto::{
     ActionReq, ActionRsp, MyDirEntryExt as _, Specific, TimestampOrd as _, action::FileReadReq,
 };
@@ -289,6 +290,9 @@ pub struct DiffContext {
     relpath_to_index: HashMap<String, usize>,
     /// Incoming file content from trees
     content_receiver: SelectAll<BoxStream<'static, (usize, ActionRsp)>>,
+    /// Queued outgoing file content requests, sent asynchronously in `process_io()`
+    /// so `App::task` never blocks on a full `act_req` channel and stops draining `act_rsp`.
+    pending_requests: VecDeque<(usize, Arc<ActionReq>)>,
 }
 impl DiffContext {
     pub fn new(ctx: InitContext, config: TuiConfigRef) -> Self {
@@ -347,13 +351,41 @@ impl DiffContext {
             entries_context,
             relpath_to_index,
             content_receiver,
+            pending_requests: VecDeque::new(),
         }
     }
 
-    /// Handle incoming file content responses from trees
-    pub async fn handle_received_content(&mut self) {
-        let (tree_index, event) = self.content_receiver.next().await.unwrap();
+    /// Drive pending outgoing file content requests and incoming responses concurrently.
+    ///
+    /// Running both inside the same `select!` guarantees responses continue to be drained
+    /// even when a tree's bounded `act_req` channel is full. Request sending is cancel-safe:
+    /// the front item is cloned for `send_async` and only popped once the future completes.
+    ///
+    /// Returns `true` when an incoming response was handled and a redraw is required.
+    pub async fn process_io(&mut self) -> bool {
+        let send_fut = self.pending_requests.front().map(|(tree_index, req)| {
+            self.run_ctx.trees[*tree_index]
+                .get_fs_action_requester()
+                .send_async(req.clone())
+        });
 
+        tokio::select! {
+            Some(send_res) = option_wait(send_fut) => {
+                let _ignored = self.pending_requests.pop_front();
+                if let Err(err) = send_res {
+                    log::error!("error while sending file content request: {err}");
+                }
+                false
+            }
+            Some((tree_index, event)) = self.content_receiver.next() => {
+                self.handle_received_content(tree_index, event);
+                true
+            }
+        }
+    }
+
+    /// Handle one incoming file content response from a tree
+    fn handle_received_content(&mut self, tree_index: usize, event: ActionRsp) {
         match event {
             ActionRsp::FileData(file_data) => {
                 if let Some(diff_index) = self.relpath_to_index.get(&file_data.rel_path) {
@@ -781,7 +813,7 @@ impl DiffContext {
 
     /// Generate content for one tree
     fn gen_entry_context_content(&mut self, diff_index: usize, tree_index: usize) -> ContentState {
-        let diff_entry = &self.diffs[diff_index];
+        let diff_entry: &DiffEntry = &self.diffs[diff_index];
         let entry = diff_entry.entries[tree_index].as_ref();
         if let Some(entry) = entry {
             match entry.specific.as_ref().unwrap() {
@@ -795,12 +827,14 @@ impl DiffContext {
                         // file too big
                         ContentState::TooBig(hash_to_string(&regular_data.hash))
                     } else {
-                        // ask for file content
-                        let _ignored = self.run_ctx.trees[tree_index]
-                            .get_fs_action_requester()
-                            .send(Arc::new(ActionReq::ReadFile(FileReadReq {
+                        // queue request for async send in `process_io()` so the TUI loop never
+                        // blocks on a full `act_req` channel and stops draining `act_rsp`
+                        self.pending_requests.push_back((
+                            tree_index,
+                            Arc::new(ActionReq::ReadFile(FileReadReq {
                                 rel_path: diff_entry.rel_path.clone(),
-                            })));
+                            })),
+                        ));
                         // wait for response
                         ContentState::Waiting(hash_to_string(&regular_data.hash))
                     }
